@@ -5,7 +5,7 @@ from datetime import datetime
 
 from src.common.repository import DatabaseRepository
 from src.features.library.schemas import Song
-from src.features.library.services.query import QueryLexer, QueryParser, SQLGenerator
+from src.features.library.services.query import compile_query
 
 logger = logging.getLogger(__name__)
 
@@ -20,33 +20,18 @@ class SongsRepository(DatabaseRepository):
 
     def search_songs(self, query: str) -> list[Song]:
         """
-        Parse and execute a complex search query with support for parentheses,
-        logical operators, and field-specific comparisons.
+        Find the songs matching a search query. A blank query matches all songs.
+
+        Raises:
+            QueryError: If the query is not valid.
         """
-        if not query or query.strip() == "":
+        if not query.strip():
             return self.find_many()
 
-        try:
-            # Parse the query into an expression tree
-            lexer = QueryLexer(query)
-            parser = QueryParser(lexer)
-            expression = parser.parse()
-
-            # Generate SQL from the expression tree
-            sql_generator = SQLGenerator()
-            where_clause, params = sql_generator.generate(expression)
-
-            # Execute the query
-            sql = f"SELECT * FROM songs WHERE {where_clause}"
-            logger.debug(f"sql: {sql}")
-            logger.debug(f"params: {params}")
-            rows = self._execute_select_query(sql, tuple(params))
-            logger.debug(f"rows empty: {rows == []}")
-            return [self._row_to_model(row) for row in rows] if rows else []  # type: ignore
-        except sqlite3.Error:
-            logger.exception("Query parsing error", stack_info=True)
-            # On error, return all songs (or could return empty list)
-            return self.find_many()
+        compiled = compile_query(query)
+        sql = f"SELECT * FROM songs WHERE {compiled.where}"
+        rows = self._execute_select_query(sql, tuple(compiled.params))
+        return [self._row_to_model(row) for row in rows] if rows else []  # type: ignore
 
     def update_song_playcount(self, song_id):
         """Update a song's play count and last played timestamp."""
