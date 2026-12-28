@@ -120,7 +120,12 @@ class PlaylistSongRepository(DatabaseRepository):
             return False
 
     def search_songs(self, query: str, playlist_id: int) -> list[Song]:
-        """Search for songs within a specific playlist based on a query."""
+        """
+        Search for songs within a specific playlist based on a query.
+
+        Raises:
+            QueryError: If the query, or the one of a dynamic playlist, is not valid.
+        """
         playlist_songs = self.get_playlist_songs(playlist_id)
 
         if not query or query.strip() == "":
@@ -131,15 +136,5 @@ class PlaylistSongRepository(DatabaseRepository):
         if not song_ids:
             return []
 
-        try:
-            all_matching_songs = self._songs_repository.search_songs(query)
-
-            matching_playlist_songs = [
-                song for song in all_matching_songs if song.id in song_ids
-            ]
-            return matching_playlist_songs
-        except Exception as e:
-            logger.exception(
-                f"Query error for playlist {playlist_id}: {e}", stack_info=True
-            )
-            return playlist_songs
+        all_matching_songs = self._songs_repository.search_songs(query)
+        return [song for song in all_matching_songs if song.id in song_ids]

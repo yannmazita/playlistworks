@@ -14,8 +14,10 @@ from PySide6.QtCore import (
     Slot,
 )
 
+from src.features.library.fields import DATE_TAGS, DISC_TAGS, TRACK_TAGS
 from src.features.library.repository import Song, SongsRepository
 from src.features.library.schemas import Playlist, PlaylistSong
+from src.features.library.services.query import QueryError, compile_query
 from src.features.playlists.repository import (
     PlaylistSongRepository,
     PlaylistsRepository,
@@ -102,9 +104,9 @@ class SongModel(QAbstractTableModel):
             self.BITRATE_COLUMN: "Bitrate",
             self.PATH_COLUMN: "Path",
         }
-        # Tag names to look up for each column; ID3 names first, then MP4 ones
+        # Tag names to look up for each column
         self._column_tags = {
-            self.NUMTRACK_COLUMN: ("TRACK_NUM", "TRACK_NUMBER"),
+            self.NUMTRACK_COLUMN: TRACK_TAGS,
             self.TITLE_COLUMN: ("TITLE",),
             self.ARTIST_COLUMN: ("ARTIST",),
             self.ALBUM_COLUMN: ("ALBUM",),
@@ -112,8 +114,8 @@ class SongModel(QAbstractTableModel):
             self.DESCRIPTION_COLUMN: ("DESCRIPTION",),
             self.ALBUM_ARTIST_COLUMN: ("ALBUM_ARTIST",),
             self.COMPOSER_COLUMN: ("COMPOSER",),
-            self.RELEASE_TIME_COLUMN: ("RELEASE_TIME", "YEAR"),
-            self.DISC_NUM_COLUMN: ("DISC_NUM", "DISC_NUMBER"),
+            self.RELEASE_TIME_COLUMN: DATE_TAGS,
+            self.DISC_NUM_COLUMN: DISC_TAGS,
             self.BPM_COLUMN: ("BPM",),
             self.COMMENT_COLUMN: ("COMMENT",),
             self.COMPILATION_COLUMN: ("COMPILATION",),
@@ -715,6 +717,7 @@ class MusicLibrary(QObject):
     currentPlaylistSongsChanged = Signal()
     songModelChanged = Signal()
     playlistModeChanged = Signal()
+    searchErrorChanged = Signal()
 
     songSelectionModelChanged = Signal()
     playlistSelectionModelChanged = Signal()
@@ -744,6 +747,7 @@ class MusicLibrary(QObject):
         self._current_selection_model = self._song_selection_model
 
         self._playlist_mode = False
+        self._search_error = ""
 
         self.loadAllSongs()
         self.loadAllPlaylists()
@@ -847,6 +851,22 @@ class MusicLibrary(QObject):
         notify=playlistModeChanged,
     )
 
+    def get_search_error(self):
+        return self._search_error
+
+    def _set_search_error(self, message: str):
+        if message != self._search_error:
+            self._search_error = message
+            self.searchErrorChanged.emit()
+
+    # Why the last search or dynamic playlist query failed, empty if it did not
+    searchError = Property(
+        str,
+        fget=get_search_error,  # type: ignore
+        fset=None,
+        notify=searchErrorChanged,
+    )
+
     def loadAllSongs(self):
         songs = self._song_repository.find_many()
         self._song_model.setSongs(songs)
@@ -858,30 +878,54 @@ class MusicLibrary(QObject):
         self.playlistsChanged.emit()
 
     def loadPlaylistSongs(self, playlist_id: int):
-        songs = self._playlist_song_repository.get_playlist_songs(playlist_id)
+        try:
+            songs = self._playlist_song_repository.get_playlist_songs(playlist_id)
+            self._set_search_error("")
+        except QueryError as e:
+            # Do not leave the songs of another playlist on screen
+            songs = []
+            self._set_search_error(f"Playlist query: {e}")
         self._current_playlist_songs.setSongs(songs)
         self.currentPlaylistSongsChanged.emit()
 
     @Slot(str, int)  # type: ignore
     def searchSongs(self, query: str, playlist_id: int):
+        """Show the songs matching a query, or keep the current ones if it is not valid."""
         # QT doesn't allow union types so we'll be using -1 for library-wide searches
-        if playlist_id == -1:
+        if not query and playlist_id != -1:
+            self.loadPlaylistSongs(playlist_id)
+            return
+
+        try:
             if not query:
                 self.loadAllSongs()
-            else:
+            elif playlist_id == -1:
                 songs = self._song_repository.search_songs(query)
                 self._song_model.setSongs(songs)
                 self.songsChanged.emit()
-        else:
-            if not query:
-                self.loadPlaylistSongs(playlist_id)
             else:
                 songs = self._playlist_song_repository.search_songs(query, playlist_id)
                 self._current_playlist_songs.setSongs(songs)
                 self.currentPlaylistSongsChanged.emit()
+            self._set_search_error("")
+        except QueryError as e:
+            self._set_search_error(str(e))
+
+    @Slot(str, result=str)  # type: ignore
+    def validateQuery(self, query: str) -> str:
+        """Return what is wrong with a query, or an empty string if it is valid."""
+        if query.strip():
+            try:
+                compile_query(query)
+            except QueryError as e:
+                return str(e)
+        return ""
 
     @Slot(str, str, bool)  # type: ignore
     def createPlaylist(self, name: str, query: str = "", is_dynamic: bool = False):
+        if is_dynamic and (error := self.validateQuery(query)):
+            logger.warning(f"Playlist not created, invalid query: {error}")
+            return None
         model = Playlist(name=name, query=query, is_dynamic=is_dynamic)
         playlist_id = self._playlists_repository.insert(model)
         self.loadAllPlaylists()
@@ -889,6 +933,9 @@ class MusicLibrary(QObject):
 
     @Slot(int, str, str, bool)  # type: ignore
     def updatePlaylist(self, playlist_id: int, name: str, query: str, is_dynamic: bool):
+        if is_dynamic and (error := self.validateQuery(query)):
+            logger.warning(f"Playlist not updated, invalid query: {error}")
+            return
         model = Playlist(name=name, query=query, is_dynamic=is_dynamic)
         self._playlists_repository.update(playlist_id, model)
         self.loadAllPlaylists()

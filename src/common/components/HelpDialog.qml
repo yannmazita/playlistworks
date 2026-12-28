@@ -40,13 +40,13 @@ Dialog {
 
             Text {
                 Layout.fillWidth: true
-                text: "Simple text searches will match any song where any field contains the text."
+                text: "A word without a field name is searched in the title, artist, album, genre and album artist. With several words, each one has to be found."
                 wrapMode: Text.WordWrap
             }
 
             Text {
                 Layout.fillWidth: true
-                text: "Examples: Beatles, 1970, Rock"
+                text: "Examples: beatles, rock, knife heartbeats"
                 wrapMode: Text.WordWrap
                 font.italic: true
             }
@@ -115,11 +115,27 @@ Dialog {
                 }
 
                 Text {
-                    text: "release_time"
+                    text: "date"
                     font.bold: true
                 }
                 Text {
-                    text: "Release time"
+                    text: "Release year (number)"
+                }
+
+                Text {
+                    text: "track, disc, bpm"
+                    font.bold: true
+                }
+                Text {
+                    text: "Track number, disc number, tempo (numbers)"
+                }
+
+                Text {
+                    text: "length, rating"
+                    font.bold: true
+                }
+                Text {
+                    text: "Length in seconds, rating from 0 to 5 (numbers)"
                 }
 
                 Text {
@@ -145,11 +161,27 @@ Dialog {
                 rowSpacing: 5
 
                 Text {
+                    text: ":, ="
+                    font.bold: true
+                }
+                Text {
+                    text: "Contains the text, or equals the number"
+                }
+
+                Text {
+                    text: "!="
+                    font.bold: true
+                }
+                Text {
+                    text: "Opposite of =, also finds songs without the field"
+                }
+
+                Text {
                     text: "<, <="
                     font.bold: true
                 }
                 Text {
-                    text: "Less than, less than or equal (for numbers)"
+                    text: "Less than, less than or equal"
                 }
 
                 Text {
@@ -157,7 +189,7 @@ Dialog {
                     font.bold: true
                 }
                 Text {
-                    text: "Greater than, greater than or equal (for numbers)"
+                    text: "Greater than, greater than or equal"
                 }
             }
 
@@ -191,6 +223,14 @@ Dialog {
                 }
 
                 Text {
+                    text: "!, NOT"
+                    font.bold: true
+                }
+                Text {
+                    text: "The condition must be false (NOT in upper case)"
+                }
+
+                Text {
                     text: "( )"
                     font.bold: true
                 }
@@ -208,14 +248,14 @@ Dialog {
 
             Text {
                 Layout.fillWidth: true
-                text: "field operator value [logical_operator field operator value]..."
+                text: "field:[operator]value [logical_operator field:[operator]value]..."
                 font.family: "Courier"
                 wrapMode: Text.WordWrap
             }
 
             Text {
                 Layout.fillWidth: true
-                text: "Values can be enclosed in single or double quotes: \"value\" or 'value'"
+                text: "Without quotes, a value ends at the first space and matches any text containing it. In single or double quotes, it has to match the whole text: \"value\" or 'value'"
                 wrapMode: Text.WordWrap
             }
 
@@ -242,14 +282,14 @@ Dialog {
 
                     Text {
                         Layout.fillWidth: true
-                        text: "artist:\"Depeche Mode\" and release_time:<1990"
+                        text: "artist:\"Depeche Mode\" and date:<1990"
                         font.family: "Courier"
                         wrapMode: Text.WordWrap
                     }
 
                     Text {
                         Layout.fillWidth: true
-                        text: "(genre:Hyperpop OR genre:\"Bubblegum Bass\") AND release_time:>2020"
+                        text: "(genre:Hyperpop OR genre:\"Bubblegum Bass\") AND date:>2020"
                         font.family: "Courier"
                         wrapMode: Text.WordWrap
                     }
@@ -279,7 +319,7 @@ Dialog {
 
             Text {
                 Layout.fillWidth: true
-                text: "• Remember ANY field can be searched. This is the flexibility of the query language.\n• Text searches are case-insensitive\n• For exact matches, use quotes (myfield:\"\my match\")\n• For partial matches, don't use quotes (myfield:my match)\n• Use parentheses to control the order of evaluation\n• Combine multiple conditions with and/or operators"
+                text: "• Any other tag of your files can be searched by its name (composer:Glass)\n• Upper and lower case are the same, except for accented letters\n• For exact matches, use quotes (artist:\"The Knife\")\n• For partial matches, don't use quotes (artist:knife)\n• To find several words in a field, repeat it (title:love title:song)\n• A field without a value finds songs that have it (rating:)\n• Quote words like and, or, and values with parentheses\n• Use parentheses to control the order of evaluation"
                 wrapMode: Text.WordWrap
             }
 

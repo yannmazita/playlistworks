@@ -53,9 +53,12 @@ Rectangle {
 
         Label {
             id: queryExampleLabel
-            text: "Examples: artist:\"The Knife\", (genre:Hyperpop OR genre:\"Bubblegum Bass\") AND date:>2020, !genre:jazz"
+            readonly property string error: backend.library.searchError
+            Layout.fillWidth: true
+            elide: Text.ElideRight
+            text: error || "Examples: artist:\"The Knife\", (genre:Hyperpop OR genre:\"Bubblegum Bass\") AND date:>2020, !genre:jazz"
             font.italic: true
-            color: "#666666"
+            color: error ? "#b00020" : "#666666"
             font.pixelSize: 12
         }
     }
@@ -65,8 +68,12 @@ Rectangle {
         id: createPlaylistDialog
         title: "Create Playlist"
         modal: true
+        parent: Overlay.overlay
         anchors.centerIn: parent
         width: 400
+
+        readonly property string queryError: dynamicPlaylistCheck.checked ? backend.library.validateQuery(playlistQueryField.text) : ""
+        onQueryErrorChanged: standardButton(Dialog.Ok).enabled = !queryError
 
         ColumnLayout {
             width: parent.width
@@ -98,6 +105,14 @@ Rectangle {
                 text: searchField.text
                 visible: dynamicPlaylistCheck.checked
                 placeholderText: "Enter search query"
+            }
+
+            Label {
+                Layout.fillWidth: true
+                text: createPlaylistDialog.queryError
+                visible: text !== ""
+                color: "#b00020"
+                wrapMode: Text.WordWrap
             }
         }
 

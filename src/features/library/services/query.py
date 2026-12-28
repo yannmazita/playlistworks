@@ -1,515 +1,419 @@
 # src.features.library.services.query
-import logging
+"""
+Search query language: text -> tokens -> expression tree -> SQL WHERE clause.
 
-logger = logging.getLogger(__name__)
+compile_query() is the entry point. Every problem with the query text is
+reported as a QueryError.
+"""
+
+import math
+import re
+from dataclasses import dataclass
+from enum import Enum, auto
+
+from src.features.library.fields import (
+    PLAIN_SEARCH,
+    FieldKind,
+    SearchField,
+    get_search_field,
+)
+
+# SQLite refuses expressions nested deeper than 1000 levels
+MAX_CONDITIONS = 500
+MAX_NESTING = 50
 
 
+class QueryError(ValueError):
+    """A query that cannot be understood.
+
+    Attributes:
+        position: Index in the query text where the problem is.
+    """
+
+    def __init__(self, message: str, position: int):
+        super().__init__(f"{message} (character {position + 1})")
+        self.position = position
+
+
+class TokenType(Enum):
+    WORD = auto()
+    LPAREN = auto()
+    RPAREN = auto()
+    COLON = auto()
+    OPERATOR = auto()
+    AND = auto()
+    OR = auto()
+    NOT = auto()
+    EOF = auto()
+
+
+@dataclass(frozen=True)
 class Token:
-    """Represents a token in the query language."""
-
-    # Token types
-    WORD = "WORD"
-    LPAREN = "LPAREN"
-    RPAREN = "RPAREN"
-    COLON = "COLON"
-    OPERATOR = "OPERATOR"
-    AND = "AND"
-    OR = "OR"
-    NOT = "NOT"
-    EOF = "EOF"
-
-    def __init__(self, type, value=None):
-        self.type = type
-        self.value = value
-
-    def __str__(self):
-        return f"Token({self.type}, {self.value})"
+    type: TokenType
+    value: str
+    position: int
+    exact: bool = False  # Quoted, so it has to match a whole value
 
 
 class QueryLexer:
-    """Tokenizes a query string into tokens."""
+    """Splits a query string into tokens.
 
-    def __init__(self, text):
+    Punctuation inside a word is part of it (AC/DC, P!nk, 3.5). A word directly
+    after a colon or an operator is a value: it runs up to the next space or
+    parenthesis and is never a keyword (title:and).
+
+    Words made only of punctuation are skipped outside of values, so that
+    "The Knife - Heartbeats" finds the song.
+
+    A double quote that is not closed yet makes a normal, non-exact word: results
+    keep narrowing down while the user is typing.
+    """
+
+    _SPACE = re.compile(r"\s*")
+    _OPERATOR = re.compile(r"!=|>=|<=|[<>=]")
+    _VALUE = re.compile(r"[^\s()]+")
+    _WORD = re.compile(r"(?:[^\s():=<>!]|!(?!=))+")
+    _DOUBLE_QUOTED = re.compile(r'"((?:\\"|[^"])*)("?)')
+    # The closing quote has to end the word, apostrophes do not
+    _SINGLE_QUOTED = re.compile(r"'(.*?)'(?=[\s():=<>!]|$)", re.DOTALL)
+    _SYMBOLS = {
+        "(": TokenType.LPAREN,
+        ")": TokenType.RPAREN,
+        ":": TokenType.COLON,
+        "!": TokenType.NOT,
+    }
+
+    def __init__(self, text: str):
         self.text = text
-        self.pos = 0
-        self.current_char = self.text[0] if text else None
 
-    def advance(self):
-        """Move to the next character."""
-        self.pos += 1
-        if self.pos >= len(self.text):
-            self.current_char = None
-        else:
-            self.current_char = self.text[self.pos]
+    def tokenize(self) -> list[Token]:
+        """Return all the tokens, ending with an EOF token."""
+        tokens: list[Token] = []
+        position = 0
+        while True:
+            start = self._SPACE.match(self.text, position).end()  # type: ignore
+            if start == len(self.text):
+                tokens.append(Token(TokenType.EOF, "", start))
+                return tokens
 
-    def skip_whitespace(self):
-        """Skip any whitespace characters."""
-        while self.current_char and self.current_char.isspace():
-            self.advance()
+            previous = tokens[-1].type if tokens and start == position else None
+            token, position = self._read_token(start, previous)
+            if token is not None:
+                tokens.append(token)
 
-    def get_word(self):
-        """Extract a word token."""
-        result = ""
-        while self.current_char and (
-            self.current_char.isalnum() or self.current_char == "_"
-        ):
-            result += self.current_char
-            self.advance()
+    def _read_token(
+        self, start: int, previous: TokenType | None
+    ) -> tuple[Token | None, int]:
+        """Read the token at start.
 
-        # Check for AND/OR keywords
-        upper_result = result.upper()
-        if upper_result == "AND":
-            return Token(Token.AND, result)
-        elif upper_result == "OR":
-            return Token(Token.OR, result)
+        Args:
+            start: Index of the first character of the token.
+            previous: Type of the token directly before, None if a space separates them.
+        Returns:
+            The token, None if it has to be skipped, and the index after it.
+        """
+        text = self.text
 
-        return Token(Token.WORD, result)
+        if match := self._DOUBLE_QUOTED.match(text, start):
+            value = match[1].replace('\\"', '"')
+            return Token(TokenType.WORD, value, start, bool(match[2])), match.end()
+        if match := self._SINGLE_QUOTED.match(text, start):
+            return Token(TokenType.WORD, match[1], start, True), match.end()
 
-    def get_quoted_string(self):
-        """Extract a quoted string."""
-        self.advance()  # Skip the opening quote
-        result = ""
-        while self.current_char and self.current_char != '"':
-            # Basic handling for escaped quotes within the string
-            if (
-                self.current_char == "\\"
-                and self.pos + 1 < len(self.text)
-                and self.text[self.pos + 1] == '"'
-            ):
-                result += '"'
-                self.advance()  # Skip '\'
-                self.advance()  # Skip '"'
-            else:
-                result += self.current_char
-                self.advance()
+        if previous is not TokenType.OPERATOR:
+            if match := self._OPERATOR.match(text, start):
+                return Token(TokenType.OPERATOR, match[0], start), match.end()
 
-        if self.current_char == '"':
-            self.advance()  # Skip the closing quote
+        if previous in (TokenType.COLON, TokenType.OPERATOR):
+            if match := self._VALUE.match(text, start):
+                return Token(TokenType.WORD, match[0], start), match.end()
 
-        return Token(Token.WORD, result)
+        if symbol := self._SYMBOLS.get(text[start]):
+            return Token(symbol, text[start], start), start + 1
 
-    def get_next_token(self):
-        """Get the next token from the input."""
-        while self.current_char:
-            if self.current_char.isspace():
-                self.skip_whitespace()
-                continue
+        match = self._WORD.match(text, start)
+        if match is None:
+            raise QueryError(f"Unexpected '{text[start]}'", start)
+        word = match[0]
+        if word.upper() == "AND":
+            return Token(TokenType.AND, word, start), match.end()
+        if word.upper() == "OR":
+            return Token(TokenType.OR, word, start), match.end()
+        # Upper case only: "not" is common in titles
+        if word == "NOT":
+            return Token(TokenType.NOT, word, start), match.end()
+        if not any(character.isalnum() for character in word):
+            return None, match.end()
+        return Token(TokenType.WORD, word, start), match.end()
 
-            if self.current_char.isalnum() or self.current_char == "_":
-                return self.get_word()
 
-            if self.current_char == '"':
-                return self.get_quoted_string()
+@dataclass(frozen=True)
+class Term:
+    """A word to find in any of the main fields."""
 
-            if self.current_char == "(":
-                self.advance()
-                return Token(Token.LPAREN, "(")
+    value: str
+    exact: bool
 
-            if self.current_char == ")":
-                self.advance()
-                return Token(Token.RPAREN, ")")
 
-            if self.current_char == ":":
-                self.advance()
-                return Token(Token.COLON, ":")
+@dataclass(frozen=True)
+class Comparison:
+    """A field compared to a value. Without a value, the field only has to exist."""
 
-            if self.current_char == "!":
-                # Check for != operator first
-                if self.pos + 1 < len(self.text) and self.text[self.pos + 1] == "=":
-                    self.advance()  # Skip !
-                    self.advance()  # Skip =
-                    return Token(Token.OPERATOR, "!=")
-                # Otherwise, it's a NOT token
-                self.advance()
-                return Token(Token.NOT, "!")
+    field: str
+    operator: str  # One of = < <= > >=
+    value: str | None
+    exact: bool
+    position: int
 
-            if self.current_char in [">", "<", "="]:
-                op = self.current_char
-                self.advance()
 
-                # Handle two-character operators (>=, <=)
-                if self.current_char == "=" and op in [">", "<"]:
-                    op += "="
-                    self.advance()
+@dataclass(frozen=True)
+class Not:
+    operand: Node
 
-                return Token(Token.OPERATOR, op)
 
-            logger.warning(f"Unrecognized character skipped: {self.current_char}")
-            self.advance()
+@dataclass(frozen=True)
+class And:
+    operands: list[Node]
 
-        return Token(Token.EOF)
+
+@dataclass(frozen=True)
+class Or:
+    operands: list[Node]
+
+
+type Node = Term | Comparison | Not | And | Or
 
 
 class QueryParser:
     """
     A recursive descent parser for search queries.
     Grammar:
-    expression : or_expr
     or_expr    : and_expr (OR and_expr)*
     and_expr   : not_expr (AND? not_expr)*  (AND is optional/implicit)
-    not_expr   : NOT atom | atom
-    atom       : LPAREN expression RPAREN | field_expr | WORD
-    field_expr : WORD COLON [OPERATOR] value
-    value      : WORD | quoted_string (handled by lexer returning WORD)
+    not_expr   : NOT not_expr | atom
+    atom       : LPAREN or_expr RPAREN | comparison | WORD
+    comparison : WORD COLON [[OPERATOR] WORD] | WORD OPERATOR WORD
     """
 
-    def __init__(self, lexer):
-        self.lexer = lexer
-        self.current_token = self.lexer.get_next_token()
+    def __init__(self, tokens: list[Token]):
+        self._tokens = tokens
+        self._index = 0
+        self._nesting = 0
+        self._conditions = 0
 
-    def error(self, message):
-        raise ValueError(f"Parser error: {message} near token {self.current_token}")
+    @property
+    def _current(self) -> Token:
+        return self._tokens[self._index]
 
-    def eat(self, token_type):
-        """
-        Compare the current token type with the expected type
-        and if they match, consume the token and get the next one.
-        """
-        if self.current_token.type == token_type:
-            result = self.current_token
-            self.current_token = self.lexer.get_next_token()
-            return result
-        self.error(f"Expected {token_type}, got {self.current_token.type}")
+    def _accept(self, token_type: TokenType) -> Token | None:
+        """Consume and return the current token if it has the given type."""
+        token = self._current
+        if token.type is not token_type:
+            return None
+        self._index += 1
+        return token
 
-    def parse(self):
-        """Parse the expression and return an expression tree."""
-        node = self.expression()
-        if self.current_token.type != Token.EOF:
-            self.error("Unexpected token at end of query")
+    def parse(self) -> Node:
+        """Parse the whole query and return its expression tree."""
+        node = self._or_expr()
+        if self._current.type is not TokenType.EOF:
+            raise self._unexpected()
         return node
 
-    def expression(self):
-        """expression : or_expr"""
-        return self.or_expr()
+    def _unexpected(self) -> QueryError:
+        token = self._current
+        if token.type is TokenType.EOF:
+            return QueryError("Search term expected", token.position)
+        return QueryError(f"Unexpected '{token.value}'", token.position)
 
-    def or_expr(self):
-        """or_expr : and_expr (OR and_expr)*"""
-        node = self.and_expr()
+    def _or_expr(self) -> Node:
+        operands = [self._and_expr()]
+        while self._accept(TokenType.OR):
+            operands.append(self._and_expr())
+        return operands[0] if len(operands) == 1 else Or(operands)
 
-        while self.current_token.type == Token.OR:
-            self.eat(Token.OR)
-            node = {"type": "OR", "left": node, "right": self.and_expr()}
+    def _and_expr(self) -> Node:
+        operands = [self._not_expr()]
+        while self._current.type not in (
+            TokenType.OR,
+            TokenType.RPAREN,
+            TokenType.EOF,
+        ):
+            self._accept(TokenType.AND)
+            operands.append(self._not_expr())
+        return operands[0] if len(operands) == 1 else And(operands)
 
+    def _not_expr(self) -> Node:
+        token = self._accept(TokenType.NOT)
+        if token is None:
+            return self._atom()
+        self._enter(token)
+        node = Not(self._not_expr())
+        self._nesting -= 1
         return node
 
-    def and_expr(self):
-        """and_expr : not_expr (AND? not_expr)*"""
-        node = self.not_expr()
-
-        # Implicit AND: loop as long as the next token can start a new expression
-        # and is not OR or EOF.
-        while self.current_token.type not in [Token.OR, Token.RPAREN, Token.EOF]:
-            # Skip explicit AND token if present
-            if self.current_token.type == Token.AND:
-                self.eat(Token.AND)
-
-            # Check if the next token can actually start a 'not_expr'
-            if self.current_token.type not in [Token.NOT, Token.LPAREN, Token.WORD]:
-                self.error(
-                    f"Expected expression component after implicit/explicit AND, got {self.current_token.type}"
-                )
-
-            node = {"type": "AND", "left": node, "right": self.not_expr()}
-
-        return node
-
-    def not_expr(self):
-        """not_expr : NOT atom | atom"""
-        if self.current_token.type == Token.NOT:
-            self.eat(Token.NOT)
-            # Ensure NOT is followed by a valid expression part
-            if self.current_token.type not in [Token.LPAREN, Token.WORD]:
-                self.error(
-                    f"Expected expression component after NOT, got {self.current_token.type}"
-                )
-            return {"type": "NOT", "expr": self.atom()}
-        return self.atom()
-
-    def atom(self):
-        """atom : LPAREN expression RPAREN | field_expr | WORD"""
-        token = self.current_token
-
-        if token.type == Token.LPAREN:
-            self.eat(Token.LPAREN)
-            node = self.expression()
-            self.eat(Token.RPAREN)
+    def _atom(self) -> Node:
+        if opening := self._accept(TokenType.LPAREN):
+            self._enter(opening)
+            node = self._or_expr()
+            if not self._accept(TokenType.RPAREN):
+                raise QueryError("Parenthesis is not closed", opening.position)
+            self._nesting -= 1
             return node
 
-        if token.type == Token.WORD:
-            word_token = self.eat(Token.WORD)
+        word = self._accept(TokenType.WORD)
+        if word is None:
+            raise self._unexpected()
+        self._conditions += 1
+        if self._conditions > MAX_CONDITIONS:
+            raise QueryError("Query is too long", word.position)
 
-            # Check if it's a field expression (followed by a colon)
-            if self.current_token.type == Token.COLON:
-                self.eat(Token.COLON)
+        if self._current.type in (TokenType.COLON, TokenType.OPERATOR):
+            return self._comparison(word)
+        return Term(word.value, word.exact)
 
-                # Default operator is '='
-                operator = "="
-                if self.current_token.type == Token.OPERATOR:
-                    operator = self.eat(Token.OPERATOR).value
+    def _enter(self, token: Token) -> None:
+        self._nesting += 1
+        if self._nesting > MAX_NESTING:
+            raise QueryError("Query is nested too deeply", token.position)
 
-                # Expecting a value (WORD token, could be number, word, or quoted string)
-                if self.current_token.type == Token.WORD:
-                    value_token = self.eat(Token.WORD)
-                    value = value_token.value
+    def _comparison(self, field: Token) -> Node:
+        self._accept(TokenType.COLON)
+        operator = self._accept(TokenType.OPERATOR)
+        value = self._accept(TokenType.WORD)
 
-                    # Determine if the value looks numeric for SQL generation hint
-                    is_numeric = False
-                    if value:  # Avoid error on empty string
-                        try:
-                            # Try parsing as float, which covers ints too
-                            float(value)
-                            is_numeric = True
-                        except ValueError:
-                            is_numeric = False
+        if value is None:
+            position = self._current.position
+            if self._current.type is TokenType.LPAREN:
+                raise QueryError("Values with parentheses need quotes", position)
+            if operator is not None:
+                raise QueryError(f"Value expected after '{operator.value}'", position)
+            return Comparison(field.value, "=", None, False, field.position)
 
-                    return {
-                        "type": "FIELD",
-                        "field": word_token.value,
-                        "operator": operator,
-                        "value": value,
-                        "is_numeric": is_numeric,  # Hint for SQL generator
-                    }
-                else:
-                    logger.warning(
-                        f"Field expression '{word_token.value}{operator}' has no value. Treating as empty string search."
-                    )
-                    return {
-                        "type": "FIELD",
-                        "field": word_token.value,
-                        "operator": operator,
-                        "value": "",
-                        "is_numeric": False,
-                    }
+        symbol = operator.value if operator else "="
+        # != is the opposite of =, so it also finds songs without the field
+        negated = symbol == "!="
+        node = Comparison(
+            field.value,
+            "=" if negated else symbol,
+            value.value,
+            value.exact,
+            value.position,
+        )
+        return Not(node) if negated else node
 
-            # If not followed by colon, it's a simple search term
-            return {"type": "TERM", "value": word_token.value}
 
-        # If token is not LPAREN or WORD, it's unexpected in this position
-        self.error(f"Unexpected token: {token}")
+@dataclass(frozen=True)
+class CompiledQuery:
+    """A WHERE clause for the songs table and its parameters."""
+
+    where: str
+    params: list[str | float]
 
 
 class SQLGenerator:
-    """Converts a parsed expression tree into SQL WHERE clause."""
+    """Converts an expression tree into a SQL WHERE clause.
+
+    Only operators and the expressions of known fields are written into the SQL.
+    Anything coming from the query text is passed as a parameter.
+    """
 
     def __init__(self):
-        # Field mappings to handle specific JSON fields efficiently
-        # Format: {lowercase_query_field: (json_container, json_key, field_type)}
-        self.field_mappings = {
-            # Tags fields (using uppercase keys as per metadata.py convention)
-            "title": ("tags", "TITLE", "text"),
-            "artist": ("tags", "ARTIST", "text"),
-            "album": ("tags", "ALBUM", "text"),
-            "genre": ("tags", "GENRE", "text"),
-            "albumartist": ("tags", "ALBUM_ARTIST", "text"),
-            # App data fields
-            "play_count": ("app_data", "play_count", "numeric"),
-            "rating": ("app_data", "rating", "numeric"),
-            "last_played": ("app_data", "last_played", "numeric"),
-            "skip_count": ("app_data", "skip_count", "numeric"),
-            # File property fields
-            "length": ("fileprops", "length", "numeric"),
-            "bitrate": ("fileprops", "bitrate", "numeric"),
-            "sample_rate": ("fileprops", "sample_rate", "numeric"),
-            "size": ("fileprops", "size", "numeric"),
-            "release_time": ("tags", "RELEASE_TIME", "numeric"),  # Mapping explicitly
-        }
-        # Define fields to search for simple TERM queries
-        self._term_search_fields = [
-            ("tags", "TITLE"),
-            ("tags", "ARTIST"),
-            ("tags", "ALBUM"),
-            ("tags", "GENRE"),
-            ("tags", "ALBUM_ARTIST"),
-        ]
+        self._params: list[str | float] = []
 
-    def generate(self, expr):
-        """Generate SQL WHERE clause and parameters from an expression tree."""
-        sql, params = self._generate_node(expr)
-        # Handle cases where generation might return empty string if root node is invalid
-        return sql if sql else "1=1", params
+    def generate(self, node: Node) -> CompiledQuery:
+        self._params = []
+        where = self._node(node)
+        return CompiledQuery(where, self._params)
 
-    def _generate_node(self, node):
+    def _node(self, node: Node) -> str:
+        match node:
+            case And(operands):
+                return f"({' AND '.join(map(self._node, operands))})"
+            case Or(operands):
+                return f"({' OR '.join(map(self._node, operands))})"
+            case Not(operand):
+                return f"NOT {self._node(operand)}"
+            case Term(value, exact):
+                pattern = self._pattern(value, exact)
+                return self._exists(PLAIN_SEARCH, self._LIKE, pattern)
+            case Comparison():
+                return self._comparison(node)
+
+    _LIKE = r"{} LIKE ? ESCAPE '\'"
+
+    def _comparison(self, node: Comparison) -> str:
+        field = get_search_field(node.field)
+        if node.value is None:
+            return self._exists(field, "{} IS NOT NULL")
+
+        number = _to_number(node.value)
+        # Tags of unknown kind are text, unless they are ordered against a number
+        if field.kind is FieldKind.NUMBER or (
+            field.kind is FieldKind.UNKNOWN
+            and node.operator != "="
+            and number is not None
+        ):
+            if number is None:
+                raise QueryError(f"'{node.field}' needs a number", node.position)
+            return self._exists(field, f"CAST({{}} AS REAL) {node.operator} ?", number)
+
+        if node.operator == "=":
+            pattern = self._pattern(node.value, node.exact)
+            return self._exists(field, self._LIKE, pattern)
+        return self._exists(
+            field,
+            f"CAST({{}} AS TEXT) {node.operator} ? COLLATE NOCASE",
+            node.value,
+        )
+
+    def _exists(self, field: SearchField, condition: str, *params: str | float) -> str:
+        """SQL that is true if any value of the field meets the condition.
+
+        It is never NULL, which NOT would leave as is.
+
+        Args:
+            field: The field to look into.
+            condition: SQL condition, with {} in place of the value.
+            params: Parameters of the condition.
         """
-        Recursively generate SQL for a node in the expression tree.
-        Returns (sql_fragment, params_list).
-        """
-        if not node:  # Handle potential empty nodes from parsing errors
-            return "1=1", []
+        if field.expression:
+            self._params.extend(params)
+            return f"IFNULL({condition.format(field.expression)}, 0)"
 
-        node_type = node.get("type")
+        self._params.extend(field.tags)
+        self._params.extend(params)
+        # MP4 track and disc numbers are stored as [number, total]
+        value = (
+            "CASE item.type WHEN 'array' THEN json_extract(item.value, '$[0]')"
+            " ELSE item.value END"
+        )
+        return (
+            "EXISTS (SELECT 1"
+            " FROM json_each(songs.tags) AS tag, json_each(tag.value) AS item"
+            f" WHERE tag.key IN ({', '.join('?' * len(field.tags))})"
+            f" AND {condition.format(value)})"
+        )
 
-        if node_type == "AND":
-            left_sql, left_params = self._generate_node(node.get("left"))
-            right_sql, right_params = self._generate_node(node.get("right"))
-            # Avoid generating invalid SQL like "(...) AND " if right side is empty/invalid
-            if not right_sql or right_sql == "1=1":
-                return left_sql, left_params
-            if not left_sql or left_sql == "1=1":
-                return right_sql, right_params
-            return f"({left_sql} AND {right_sql})", left_params + right_params
+    @staticmethod
+    def _pattern(value: str, exact: bool) -> str:
+        """LIKE pattern for a whole value (exact) or a part of it."""
+        escaped = re.sub(r"([\\%_])", r"\\\1", value)
+        return escaped if exact else f"%{escaped}%"
 
-        elif node_type == "OR":
-            left_sql, left_params = self._generate_node(node.get("left"))
-            right_sql, right_params = self._generate_node(node.get("right"))
-            # Avoid generating invalid SQL like "(...) OR " if right side is empty/invalid
-            if not right_sql or right_sql == "1=1":
-                return left_sql, left_params
-            if not left_sql or left_sql == "1=1":
-                return right_sql, right_params
-            return f"({left_sql} OR {right_sql})", left_params + right_params
 
-        elif node_type == "NOT":
-            expr_sql, expr_params = self._generate_node(node.get("expr"))
-            # Avoid generating "NOT ()" if subexpression is invalid
-            if not expr_sql or expr_sql == "1=1":
-                return (
-                    "1=1",
-                    [],
-                )  # NOT (always true) is always false, but safer to return 1=1
-            return f"NOT ({expr_sql})", expr_params
+def _to_number(value: str) -> float | None:
+    try:
+        number = float(value)
+    except ValueError:
+        return None
+    return number if math.isfinite(number) else None
 
-        elif node_type == "FIELD":
-            field = node["field"].lower()  # Use lowercase for mapping lookup
-            value = node["value"]
-            operator = node["operator"]
-            is_numeric_hint = node["is_numeric"]
 
-            # Handle knwon fields
-            if field in self.field_mappings:
-                json_container, json_key, field_type = self.field_mappings[field]
+def compile_query(text: str) -> CompiledQuery:
+    """Compile a search query.
 
-                # Conditional [0] for tags + numeric
-                json_path = f"$.{json_key}"
-                is_tags_numeric = json_container == "tags" and field_type == "numeric"
-                if is_tags_numeric:
-                    json_path += "[0]"
-
-                field_expr = f"json_extract({json_container}, '{json_path}')"
-
-                if field_type == "text":
-                    # Use LIKE for =/implicit, NOT LIKE for !=
-                    if operator in ["=", "LIKE"]:
-                        sql_op = "LIKE"
-                        param = f"%{value}%"
-                    elif operator in ["!=", "NOT LIKE"]:
-                        sql_op = "NOT LIKE"
-                        param = f"%{value}%"
-                    else:
-                        sql_op = operator
-                        param = value
-                    # Text comparison against extracted value (may be array string for tags)
-                    return f"({field_expr} IS NOT NULL AND {field_expr} {sql_op} ?)", [
-                        param
-                    ]
-
-                elif field_type == "numeric":
-                    try:
-                        num_value = float(value) if "." in value else int(value)
-                        # Generate SQL with explicit CAST. Path already includes [0] if needed.
-                        return (
-                            f"({field_expr} IS NOT NULL AND CAST({field_expr} AS REAL) {operator} ?)",
-                            [num_value],
-                        )
-                    except ValueError:
-                        logger.warning(
-                            f"Invalid numeric value '{value}' for field '{field}'. Query part ignored."
-                        )
-                        return "1=0", []
-
-            # Handle unknown fields
-            else:
-                logger.debug(
-                    f"Field '{field}' not in explicit mappings, using fallback logic."
-                )
-                key_upper = field.upper()
-                key_asis = field
-
-                if is_numeric_hint:
-                    try:
-                        num_value = float(value) if "." in value else int(value)
-                        operator = node["operator"]
-
-                        # Add [0] for numeric fallback in tags
-                        json_path_upper = f"$.{key_upper}[0]"
-                        json_path_asis = f"$.{key_asis}[0]"
-
-                        # Build SQL checking both casings, casting extracted value to REAL
-                        sql = f"""(
-                            (
-                                json_extract(tags, '{json_path_upper}') IS NOT NULL AND
-                                CAST(json_extract(tags, '{json_path_upper}') AS REAL) {operator} ?
-                            )
-                            OR
-                            (
-                                json_extract(tags, '{json_path_upper}') IS NULL AND
-                                json_extract(tags, '{json_path_asis}') IS NOT NULL AND
-                                CAST(json_extract(tags, '{json_path_asis}') AS REAL) {operator} ?
-                            )
-                        )"""
-                        return sql, [num_value, num_value]
-                    except ValueError:
-                        logger.warning(
-                            f"Invalid numeric value '{value}' for fallback field '{field}'. Query part ignored."
-                        )
-                        return "1=0", []
-
-                # Text comparison for fallback
-                else:
-                    # Paths remain WITHOUT [0] for text fallback
-                    json_path_upper = f"$.{key_upper}"
-                    json_path_asis = f"$.{key_asis}"
-
-                    if operator in ["=", "LIKE"]:
-                        sql_op = "LIKE"
-                        param = f"%{value}%"
-                    elif operator in ["!=", "NOT LIKE"]:
-                        sql_op = "NOT LIKE"
-                        param = f"%{value}%"
-                    else:
-                        sql_op = operator
-                        param = value
-
-                    # Build SQL checking both casings for text match (against array string)
-                    sql = f"""(
-                        (
-                            json_extract(tags, '{json_path_upper}') IS NOT NULL AND
-                            json_extract(tags, '{json_path_upper}') {sql_op} ?
-                        )
-                        OR
-                        (
-                            json_extract(tags, '{json_path_upper}') IS NULL AND
-                            json_extract(tags, '{json_path_asis}') IS NOT NULL AND
-                            json_extract(tags, '{json_path_asis}') {sql_op} ?
-                        )
-                    )"""
-                    return sql, [param, param]
-
-        elif node_type == "TERM":
-            # Simple term searches across predefined text fields
-            value = node["value"]
-            sql_parts = []
-            params = []
-
-            for container, key in self._term_search_fields:
-                # Handle TERM search in 'tags'
-                if container == "tags":
-                    json_path = f"$.{key}"  # Path without [0] for LIKE matching
-                    field_expr = f"json_extract({container}, '{json_path}')"
-                    # Check for NULL and use LIKE against array string representation
-                    sql_parts.append(
-                        f"({field_expr} IS NOT NULL AND {field_expr} LIKE ?)"
-                    )
-                    params.append(f"%{value}%")
-
-                # Handle non-tags TERM search fields
-                else:
-                    # Todo
-                    pass
-
-            if not sql_parts:
-                return "1=0", []  # No fields defined/matched for term search
-
-            return f"({' OR '.join(sql_parts)})", params
-
-        logger.error(f"Unknown or invalid node structure encountered: {node}")
-        return "1=1", []
+    Raises:
+        QueryError: If the query is not valid.
+    """
+    return SQLGenerator().generate(QueryParser(QueryLexer(text).tokenize()).parse())

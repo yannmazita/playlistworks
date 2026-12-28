@@ -15,6 +15,9 @@ Dialog {
     property string playlistName: ""
     property string playlistQuery: ""
     property bool isDynamic: false
+
+    readonly property string queryError: dynamicPlaylistCheck.checked ? backend.library.validateQuery(playlistQueryField.text) : ""
+    onQueryErrorChanged: standardButton(Dialog.Ok).enabled = !queryError
     
     function setPlaylistDetails(id, name, query, dynamic) {
         playlistId = id;
@@ -58,6 +61,14 @@ Dialog {
             text: playlistEditionDialog.playlistQuery
             visible: dynamicPlaylistCheck.checked
             placeholderText: qsTr("Enter search query")
+        }
+
+        Label {
+            Layout.fillWidth: true
+            text: playlistEditionDialogRoot.queryError
+            visible: text !== ""
+            color: "#b00020"
+            wrapMode: Text.WordWrap
         }
     }
     
