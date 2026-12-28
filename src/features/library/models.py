@@ -1,5 +1,6 @@
 # src.features.library.models
 import logging
+import math
 from typing import Any
 from PySide6.QtCore import (
     QAbstractTableModel,
@@ -60,12 +61,17 @@ class SongModel(QAbstractTableModel):
     BITRATE_COLUMN = 14
     PATH_COLUMN = 15
 
+    NO_SORT_COLUMN = -1
+
     visibleColumnsChanged = Signal()
+    sortChanged = Signal()
 
     def __init__(self, repository: SongsRepository):
         super().__init__()
         self._repository = repository
         self._songs: list[Song] = []
+        self._sort_column = self.NO_SORT_COLUMN  # Album order until a header is clicked
+        self._sort_descending = False
         # Default visible columns
         self._visible_columns = [
             self.NUMTRACK_COLUMN,
@@ -95,6 +101,22 @@ class SongModel(QAbstractTableModel):
             self.LENGTH_COLUMN: "Length",
             self.BITRATE_COLUMN: "Bitrate",
             self.PATH_COLUMN: "Path",
+        }
+        # Tag names to look up for each column; ID3 names first, then MP4 ones
+        self._column_tags = {
+            self.NUMTRACK_COLUMN: ("TRACK_NUM", "TRACK_NUMBER"),
+            self.TITLE_COLUMN: ("TITLE",),
+            self.ARTIST_COLUMN: ("ARTIST",),
+            self.ALBUM_COLUMN: ("ALBUM",),
+            self.GENRE_COLUMN: ("GENRE",),
+            self.DESCRIPTION_COLUMN: ("DESCRIPTION",),
+            self.ALBUM_ARTIST_COLUMN: ("ALBUM_ARTIST",),
+            self.COMPOSER_COLUMN: ("COMPOSER",),
+            self.RELEASE_TIME_COLUMN: ("RELEASE_TIME", "YEAR"),
+            self.DISC_NUM_COLUMN: ("DISC_NUM", "DISC_NUMBER"),
+            self.BPM_COLUMN: ("BPM",),
+            self.COMMENT_COLUMN: ("COMMENT",),
+            self.COMPILATION_COLUMN: ("COMPILATION",),
         }
         self._column_widths = {
             self.NUMTRACK_COLUMN: 35,
@@ -314,33 +336,66 @@ class SongModel(QAbstractTableModel):
             logger.warning(f"Could not format length: {seconds}", exc_info=True)
             return ""
 
+    def _get_tag_text(self, song: Song, column_id: int) -> str:
+        """Return a column's tag as text, whichever name the file format stores it under."""
+        for name in self._column_tags[column_id]:
+            values = song.get_tag(name)
+            if values:
+                # MP4 stores track and disc numbers as (number, total)
+                return ", ".join(
+                    "/".join(map(str, v)) if isinstance(v, (list, tuple)) else str(v)
+                    for v in values
+                )
+        return ""
+
     def _parse_track_disc_num(self, value_str: str) -> str:
         """Helper to parse 'X/Y' and return 'X'"""
-        if not value_str:
-            return ""
         return value_str.split("/")[0].strip()
 
-    def _parse_num_from_tag(self, value_str: str | None) -> int | None:
+    def _parse_num_from_tag(self, value_str: str) -> int | None:
         """Helper to parse 'X' or 'X/Y' and return integer X, or None."""
-        if not value_str:
-            return None
         try:
-            num_part = value_str.split("/")[0].strip()
-            return int(num_part) if num_part else None
-        except (ValueError, IndexError):
-            logger.debug(f"Could not parse integer from tag: {value_str}")
+            return int(self._parse_track_disc_num(value_str))
+        except ValueError:
             return None
 
     def _get_sort_key_album(self, song: Song) -> str:
-        return song.get_tag_display("ALBUM") or ""
+        return self._get_tag_text(song, self.ALBUM_COLUMN)
 
     def _get_sort_key_discnum(self, song: Song) -> int:
         # Return large number for None/invalid to sort them last
-        return self._parse_num_from_tag(song.get_tag_display("DISC_NUM")) or 9999
+        number = self._parse_num_from_tag(
+            self._get_tag_text(song, self.DISC_NUM_COLUMN)
+        )
+        return 9999 if number is None else number
 
     def _get_sort_key_tracknum(self, song: Song) -> int:
         # Return large number for None/invalid to sort them last
-        return self._parse_num_from_tag(song.get_tag_display("TRACK_NUM")) or 9999
+        number = self._parse_num_from_tag(
+            self._get_tag_text(song, self.NUMTRACK_COLUMN)
+        )
+        return 9999 if number is None else number
+
+    def _get_column_sort_key(self, song: Song, column_id: int) -> Any | None:
+        """Return a value comparable within the column, or None if the song has none."""
+        if column_id == self.LENGTH_COLUMN:
+            return song.fileprops.length or None
+        if column_id == self.BITRATE_COLUMN:
+            return song.fileprops.bitrate or None
+        if column_id == self.PATH_COLUMN:
+            return song.path.casefold()
+
+        text = self._get_tag_text(song, column_id)
+        if column_id in (self.NUMTRACK_COLUMN, self.DISC_NUM_COLUMN):
+            return self._parse_num_from_tag(text)
+        if column_id == self.BPM_COLUMN:
+            try:
+                bpm = float(text)
+            except ValueError:
+                return None
+            return bpm if math.isfinite(bpm) else None
+        # Todo: more sophisticated date sorting handling multiple formats
+        return text.casefold() or None
 
     def data(
         self,
@@ -363,7 +418,7 @@ class SongModel(QAbstractTableModel):
                     return None
 
                 if column_id == self.NUMTRACK_COLUMN:
-                    tag_val = song.get_tag_display("TRACK_NUM")
+                    tag_val = self._get_tag_text(song, self.NUMTRACK_COLUMN)
                     return self._parse_track_disc_num(tag_val)
                 elif column_id == self.TITLE_COLUMN:
                     return song.get_tag_display("TITLE")
@@ -380,9 +435,9 @@ class SongModel(QAbstractTableModel):
                 elif column_id == self.COMPOSER_COLUMN:
                     return song.get_tag_display("COMPOSER")
                 elif column_id == self.RELEASE_TIME_COLUMN:
-                    return song.get_tag_display("RELEASE_TIME")
+                    return self._get_tag_text(song, self.RELEASE_TIME_COLUMN)
                 elif column_id == self.DISC_NUM_COLUMN:
-                    tag_val = song.get_tag_display("DISC_NUM")
+                    tag_val = self._get_tag_text(song, self.DISC_NUM_COLUMN)
                     return self._parse_track_disc_num(tag_val)
                 elif column_id == self.BPM_COLUMN:
                     return song.get_tag_display("BPM")
@@ -403,52 +458,7 @@ class SongModel(QAbstractTableModel):
                     return None
 
             elif role == self.SortRole:
-                if column_id == self.NUMTRACK_COLUMN:
-                    # Sort by parsed track number, default to large number if missing
-                    return self._get_sort_key_tracknum(song)
-                elif column_id == self.TITLE_COLUMN:
-                    return song.get_tag_display("TITLE") or ""
-                elif column_id == self.ARTIST_COLUMN:
-                    return song.get_tag_display("ARTIST") or ""
-                elif column_id == self.ALBUM_COLUMN:
-                    return song.get_tag_display("ALBUM") or ""
-                elif column_id == self.GENRE_COLUMN:
-                    return song.get_tag_display("GENRE") or ""
-                elif column_id == self.DESCRIPTION_COLUMN:
-                    return song.get_tag_display("DESCRIPTION") or ""
-                elif column_id == self.ALBUM_ARTIST_COLUMN:
-                    return song.get_tag_display("ALBUM_ARTIST") or ""
-                elif column_id == self.COMPOSER_COLUMN:
-                    return song.get_tag_display("COMPOSER") or ""
-                elif column_id == self.RELEASE_TIME_COLUMN:
-                    # Todo: more sophisticated sorting handling multiple formats
-                    return song.get_tag_display("RELEASE_TIME") or ""
-                elif column_id == self.DISC_NUM_COLUMN:
-                    # Sort by parsed disc number, default to large number if missing
-                    return self._get_sort_key_discnum(song)
-                elif column_id == self.BPM_COLUMN:
-                    tag_val = song.get_tag_display("BPM")
-                    try:
-                        # Sort by float BPM value, default to 0 if missing/invalid
-                        return float(tag_val) if tag_val else 0.0
-                    except (ValueError, TypeError):
-                        return 0.0  # Default sort value for non-numeric BPM
-                elif column_id == self.COMMENT_COLUMN:
-                    return song.get_tag_display("COMMENT") or ""
-                elif column_id == self.COMPILATION_COLUMN:
-                    # Sort by raw value ("1" vs others)
-                    return song.get_tag_display("COMPILATION") or "0"
-                elif column_id == self.LENGTH_COLUMN:
-                    # Sort by float length in seconds, default to 0
-                    return song.fileprops.length or 0.0
-                elif column_id == self.BITRATE_COLUMN:
-                    # Sort by integer bitrate, default to 0
-                    return song.fileprops.bitrate or 0
-                elif column_id == self.PATH_COLUMN:
-                    return song.path or ""
-                else:
-                    # Should not happen for visible columns
-                    return None
+                return self._get_column_sort_key(song, column_id)
 
             elif role == self.TitleRole:
                 return song.get_tag_display("TITLE")
@@ -461,10 +471,10 @@ class SongModel(QAbstractTableModel):
             elif role == self.SongIdRole:
                 return str(song.id)
             elif role == self.TrackNumRole:
-                tag_val = song.get_tag_display("TRACK_NUM")
+                tag_val = self._get_tag_text(song, self.NUMTRACK_COLUMN)
                 return self._parse_track_disc_num(tag_val)
             elif role == self.DiscNumRole:
-                tag_val = song.get_tag_display("DISC_NUM")
+                tag_val = self._get_tag_text(song, self.DISC_NUM_COLUMN)
                 return self._parse_track_disc_num(tag_val)
             elif role == self.GenreRole:
                 return song.get_tag_display("GENRE")
@@ -475,7 +485,7 @@ class SongModel(QAbstractTableModel):
             elif role == self.ComposerRole:
                 return song.get_tag_display("COMPOSER")
             elif role == self.ReleaseTimeRole:
-                return song.get_tag_display("RELEASE_TIME")
+                return self._get_tag_text(song, self.RELEASE_TIME_COLUMN)
             elif role == self.BpmRole:
                 tag_val = song.get_tag_display("BPM")
                 try:
@@ -540,22 +550,76 @@ class SongModel(QAbstractTableModel):
         # Filter out None values if any role constants were somehow None
         return {k: v for k, v in roles.items() if k is not None}
 
+    def get_sort_column(self) -> int:
+        return self._sort_column
+
+    sortColumn = Property(int, fget=get_sort_column, notify=sortChanged)  # type: ignore
+
+    def get_sort_descending(self) -> bool:
+        return self._sort_descending
+
+    sortDescending = Property(bool, fget=get_sort_descending, notify=sortChanged)  # type: ignore
+
+    def _sorted_songs(self, songs: list[Song]) -> list[Song]:
+        """Return songs in the active order, album order breaking ties.
+
+        Songs without a value for the sorted column come last in both directions.
+        """
+        ordered = sorted(
+            songs,
+            key=lambda s: (
+                self._get_sort_key_album(s).casefold(),
+                self._get_sort_key_discnum(s),
+                self._get_sort_key_tracknum(s),
+            ),
+        )
+        if self._sort_column == self.NO_SORT_COLUMN:
+            return ordered
+
+        keyed = [(self._get_column_sort_key(s, self._sort_column), s) for s in ordered]
+        present = [pair for pair in keyed if pair[0] is not None]
+        missing = [song for key, song in keyed if key is None]
+        present.sort(key=lambda pair: pair[0], reverse=self._sort_descending)  # type: ignore
+        return [song for _, song in present] + missing
+
+    def sort(self, column: int, order=Qt.AscendingOrder):  # type: ignore
+        """Sort by a visible column, keeping the current song selected."""
+        if not 0 <= column < len(self._visible_columns):
+            return
+
+        self.layoutAboutToBeChanged.emit()
+        old_indexes = self.persistentIndexList()
+        old_songs = [self._songs[index.row()] for index in old_indexes]
+
+        self._sort_column = self._visible_columns[column]
+        self._sort_descending = order == Qt.DescendingOrder  # type: ignore
+        self._songs = self._sorted_songs(self._songs)
+
+        rows = {id(song): row for row, song in enumerate(self._songs)}
+        self.changePersistentIndexList(
+            old_indexes,
+            [
+                self.index(rows[id(song)], index.column())
+                for index, song in zip(old_indexes, old_songs)
+            ],
+        )
+        self.layoutChanged.emit()
+        self.sortChanged.emit()
+
+    @Slot(int)  # type: ignore
+    def toggleSort(self, column: int):
+        """Sort by a visible column, reversing the order if it is already sorted."""
+        if not 0 <= column < len(self._visible_columns):
+            return
+        reverse = (
+            self._visible_columns[column] == self._sort_column
+            and not self._sort_descending
+        )
+        self.sort(column, Qt.DescendingOrder if reverse else Qt.AscendingOrder)  # type: ignore
+
     def setSongs(self, songs: list[Song]):
         self.beginResetModel()
-        # Default Sort: Album -> Disc Num -> Track Num
-        try:
-            sorted_songs = sorted(
-                songs,
-                key=lambda s: (
-                    self._get_sort_key_album(s).lower(),  # Case-insensitive album sort
-                    self._get_sort_key_discnum(s),
-                    self._get_sort_key_tracknum(s),
-                ),
-            )
-            self._songs = sorted_songs
-        except Exception as e:
-            logger.error(f"Failed to apply default sort to songs: {e}", exc_info=True)
-            self._songs = songs  # Fallback to unsorted if error occurs
+        self._songs = self._sorted_songs(songs)
         self.endResetModel()
 
 
