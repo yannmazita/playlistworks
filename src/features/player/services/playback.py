@@ -10,7 +10,7 @@ from PySide6.QtCore import QItemSelectionModel, QObject, Signal, Slot, Property
 
 from src.features.library.models import MusicLibrary
 
-Gst.init(None)
+Gst.init([])
 
 logger = logging.getLogger(__name__)
 
