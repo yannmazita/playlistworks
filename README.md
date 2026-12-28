@@ -11,7 +11,7 @@ Work in progress! Early stage.
 ### Prerequisites
 
 1.  **Python 3.13**
-2.  **Poetry:** Install [Poetry](https://python-poetry.org/docs/#installation).
+2.  **uv:** Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
 3.  **GStreamer:**
     *   **Arch Linux**
         ```bash
@@ -20,6 +20,10 @@ Work in progress! Early stage.
     *   **Fedora**
         ```bash
         sudo dnf install gstreamer1-devel gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-plugins-ugly python3-gobject
+        ```
+    *   **macOS** ([Homebrew](https://brew.sh))
+        ```bash
+        brew install pkgconf cairo glib gobject-introspection gstreamer
         ```
 
 ### Setup
@@ -31,9 +35,13 @@ Work in progress! Early stage.
     cd playlistworks
     ./scripts/setup.sh
     ```
-2.  Activate poetry environment
+2.  Start the application
     ```bash
-    eval $(poetry env activate)
+    uv run python -m src.main
+    ```
+    On macOS, uv's Python does not search Homebrew's library folder, so add it when starting the application:
+    ```bash
+    DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix)/lib:/usr/local/lib:/usr/lib" uv run python -m src.main
     ```
 
 ## Roadmap (MVP)

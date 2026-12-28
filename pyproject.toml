@@ -1,32 +1,33 @@
-[tool.poetry]
+[project]
 name = "playlistworks"
 version = "0.1.0"
 description = "Playlist-driven music player"
-authors = ["Yann Mazita <dev.mazita@gmail.com>"]
-license = "MIT"
+authors = [{ name = "Yann Mazita", email = "dev.mazita@gmail.com" }]
 readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "pyside6>=6.8.2.1,<7",
+    "mutagen>=1.47.0,<2",
+    "pydantic>=2.10.6,<3",
+    "pydantic-settings>=2.8.0,<3",
+    "pygobject>=3.52.1,<4",
+]
 
-[tool.poetry.dependencies]
-python = ">=3.13,<3.14"
-pyside6 = "^6.8.2.1"
-mutagen = "^1.47.0"
-pydantic = "^2.10.6"
-pydantic-settings = "^2.8.0"
-pygobject = "^3.52.1"
+[dependency-groups]
+test = ["pytest>=8.3.4,<9"]
+dev = [
+    { include-group = "test" },
+    "ruff>=0.9.7,<0.10",
+    "debugpy>=1.8.12,<2",
+    "pytest-qt>=4.4.0,<5",
+    "pytest-mock>=3.14.0,<4",
+]
 
-[tool.poetry.group.test.dependencies]
-pytest = "^8.3.4"
-
-[tool.poetry.group.dev.dependencies]
-ruff = "^0.9.7"
-debugpy = "^1.8.12"
-pytest-qt = "^4.4.0"
-pytest-mock = "^3.14.0"
+[tool.uv]
+package = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-
-[build-system]
-requires = ["poetry-core"]
-build-backend = "poetry.core.masonry.api"

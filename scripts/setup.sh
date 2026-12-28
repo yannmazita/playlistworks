@@ -6,10 +6,10 @@ command_exists() {
   command -v "$1" >/dev/null 2>&1
 }
 
-# --- Check for Poetry ---
-if ! command_exists poetry; then
-  echo "Error: Poetry is not installed. Please install it:"
-  echo "https://python-poetry.org/docs/#installation"
+# --- Check for uv ---
+if ! command_exists uv; then
+  echo "Error: uv is not installed. Please install it:"
+  echo "https://docs.astral.sh/uv/getting-started/installation/"
   exit 1
 fi
 
@@ -22,20 +22,10 @@ if ! command_exists gst-launch-1.0; then
   exit 1
 fi
 
-# --- Find system Python (with GStreamer) ---
-SYSTEM_PYTHON=$(which python3)
-if [ -z "$SYSTEM_PYTHON" ]; then
-  echo "Error: Could not find system Python 3 interpreter."
-  exit 1
-fi
+# --- Set up uv environment ---
+echo "Setting up uv environment..."
 
-# --- Set up Poetry environment ---
-echo "Setting up Poetry environment..."
+# Install the locked dependencies into .venv, using a Python version allowed by pyproject.toml.
+uv sync --locked
 
-# Use the system Python interpreter.
-poetry env use "$SYSTEM_PYTHON"
-
-# Install dependencies
-poetry install
-
-echo "Setup complete! Activate the environment with: $(eval poetry env activate)"
+echo "Setup complete! Start the application with: uv run python -m src.main"
