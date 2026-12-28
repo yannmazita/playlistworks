@@ -6,23 +6,23 @@ authors = [{ name = "Yann Mazita", email = "dev.mazita@gmail.com" }]
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
-requires-python = ">=3.13,<3.14"
+requires-python = ">=3.15,<3.16"
 dependencies = [
-    "pyside6>=6.8.2.1,<7",
-    "mutagen>=1.47.0,<2",
-    "pydantic>=2.10.6,<3",
-    "pydantic-settings>=2.8.0,<3",
-    "pygobject>=3.52.1,<4",
+    "pyside6-essentials>=6.12.1,<7",
+    "mutagen>=1.48.1,<2",
+    "pydantic>=2.14.4,<3",
+    "pydantic-settings>=2.16.4,<3",
+    "pygobject>=3.58.2,<4",
 ]
 
 [dependency-groups]
-test = ["pytest>=8.3.4,<9"]
+test = ["pytest>=9.2.0,<10"]
 dev = [
     { include-group = "test" },
-    "ruff>=0.9.7,<0.10",
-    "debugpy>=1.8.12,<2",
-    "pytest-qt>=4.4.0,<5",
-    "pytest-mock>=3.14.0,<4",
+    "ruff>=0.17.8,<0.18",
+    "debugpy>=1.8.23,<2",
+    "pytest-qt>=4.5.0,<5",
+    "pytest-mock>=3.17.0,<4",
 ]
 
 [tool.uv]
@@ -31,3 +31,6 @@ package = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
