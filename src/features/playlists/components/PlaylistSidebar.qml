@@ -43,7 +43,7 @@ Rectangle {
             text: "All Songs"
             onClicked: {
                 backend.library.playlistMode = false;
-                backend.library.playlistSelectionModel.clearSelection();
+                backend.library.playlistSelectionModel.clear();
                 playlistSidebarRoot.selectedPlaylistRow = -1;
             }
         }
