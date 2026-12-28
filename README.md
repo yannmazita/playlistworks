@@ -10,7 +10,7 @@ Work in progress! Early stage.
 
 ### Prerequisites
 
-1.  **Python 3.13**
+1.  **Python 3.15**
 2.  **uv:** Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
 3.  **GStreamer:**
     *   **Arch Linux**
