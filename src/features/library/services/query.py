@@ -388,9 +388,14 @@ class SQLGenerator:
             "CASE item.type WHEN 'array' THEN json_extract(item.value, '$[0]')"
             " ELSE item.value END"
         )
+        # An ID3 frame with several values is stored as one text, with null characters
+        # in between. LIKE stops at the first one, so split it into separate items.
+        # Backslashes in the text (\\) are rewritten first, they could precede "u0000".
+        text = r"replace(tag.value, '\\', '\u005c')"
+        items = rf"""json_each(replace({text}, '\u0000', '","'))"""
         return (
             "EXISTS (SELECT 1"
-            " FROM json_each(songs.tags) AS tag, json_each(tag.value) AS item"
+            f" FROM json_each(songs.tags) AS tag, {items} AS item"
             f" WHERE tag.key IN ({', '.join('?' * len(field.tags))})"
             f" AND {condition.format(value)})"
         )
