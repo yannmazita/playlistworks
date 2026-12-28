@@ -2,6 +2,7 @@
 import sqlite3
 
 import pytest
+from PySide6.QtCore import QItemSelectionModel
 
 from src.common.database import initialize_database
 from src.features.library.models import MusicLibrary
@@ -94,3 +95,45 @@ def test_invalid_playlist_queries_are_not_saved(library, playlists):
     playlist = playlists.find_many()[0]
     library.updatePlaylist(playlist.id, "bad", "(", True)
     assert playlists.find_by_id(playlist.id) == playlist
+
+
+def select(library, playlist_id):
+    library.set_playlist_mode(True)
+    library.get_playlist_selection_model().setCurrentIndex(
+        library.get_playlist_model().index_of(playlist_id),
+        QItemSelectionModel.ClearAndSelect,
+    )
+    library.setCurrentPlaylist(playlist_id)
+
+
+def selected(library) -> str | None:
+    index = library.get_playlist_selection_model().currentIndex()
+    model = library.get_playlist_model()
+    return model.data(index, model.NameRole)
+
+
+def test_changing_playlists_keeps_the_selected_one(library, playlists):
+    library.createPlaylist("first", "title:one", True)
+    library.createPlaylist("second", "title:two", True)
+    first, second = (playlist.id for playlist in playlists.find_many())
+
+    select(library, second)
+    library.createPlaylist("third", "title:o", True)
+    assert selected(library) == "second"
+    library.updatePlaylist(second, "renamed", "title:two", True)
+    assert selected(library) == "renamed"
+    library.deletePlaylist(first)
+    assert selected(library) == "renamed"
+    assert library.get_playlist_mode()
+
+
+def test_deleting_the_selected_playlist_shows_the_library(library, playlists):
+    library.createPlaylist("first", "title:one", True)
+    library.createPlaylist("second", "title:two", True)
+    first = playlists.find_many()[0].id
+
+    select(library, first)
+    library.deletePlaylist(first)
+    assert selected(library) is None
+    assert not library.get_playlist_mode()
+    assert library.get_current_song_model() is library.get_song_model()

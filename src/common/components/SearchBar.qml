@@ -7,6 +7,16 @@ Rectangle {
     color: "#f0f0f0"
     property int playlistId: -1
 
+    // A search does not carry over to another playlist or to the library
+    onPlaylistIdChanged: {
+        if (searchField.text !== "") {
+            searchField.text = "";
+        } else if (playlistId === -1) {
+            // The library may still show the results of an earlier search
+            backend.library.searchSongs("", playlistId);
+        }
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 10

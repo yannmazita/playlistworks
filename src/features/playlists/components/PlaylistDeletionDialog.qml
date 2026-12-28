@@ -11,11 +11,6 @@ Dialog {
     property int playlistToDelete: -1
     property string playlistName: ""
 
-    function showLibrary() {
-        songTableView.inPlaylistMode = false;
-        songTableView.currentPlaylistId = -1;
-    }
-
     Text {
         text: "Are you sure you want to delete the playlist '" + deleteConfirmDialogRoot.playlistName + "'?"
         width: 300
@@ -26,6 +21,5 @@ Dialog {
 
     onAccepted: {
         backend.library.deletePlaylist(playlistToDelete);
-        showLibrary();
     }
 }

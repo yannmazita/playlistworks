@@ -85,7 +85,7 @@ ApplicationWindow {
                 playlistId: {
                     let currentIndex = backend.library.playlistSelectionModel.currentIndex;
                     if (currentIndex.valid) {
-                        return backend.library.playlistModel.data(currentIndex, backend.playlistModel.idRole) || -1;
+                        return backend.library.playlistModel.data(currentIndex, backend.library.playlistModel.idRole) || -1;
                     }
                     return -1;
                 }

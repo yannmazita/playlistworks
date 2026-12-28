@@ -650,6 +650,7 @@ class PlaylistModel(QAbstractTableModel):
     idRole = Property(
         int,
         fget=get_id_role,  # type: ignore
+        constant=True,
     )
 
     def get_is_dynamic_role(self):
@@ -709,6 +710,13 @@ class PlaylistModel(QAbstractTableModel):
         self.beginResetModel()
         self._playlists = playlists
         self.endResetModel()
+
+    def index_of(self, playlist_id: int) -> QModelIndex:
+        """Index of a playlist, not valid if it is not in the model."""
+        for row, playlist in enumerate(self._playlists):
+            if playlist.id == playlist_id:
+                return self.index(row, 0)
+        return QModelIndex()
 
 
 class MusicLibrary(QObject):
@@ -873,9 +881,20 @@ class MusicLibrary(QObject):
         self.songsChanged.emit()
 
     def loadAllPlaylists(self):
+        # Resetting the model drops the selection
+        selected_id = self._selected_playlist_id()
         playlists = self._playlists_repository.find_many()
         self._playlist_model.setPlaylists(playlists)
+        if selected_id is not None:
+            self._playlist_selection_model.setCurrentIndex(
+                self._playlist_model.index_of(selected_id),
+                QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Current,  # type: ignore
+            )
         self.playlistsChanged.emit()
+
+    def _selected_playlist_id(self) -> int | None:
+        index = self._playlist_selection_model.currentIndex()
+        return self._playlist_model.data(index, PlaylistModel.IdRole)
 
     def loadPlaylistSongs(self, playlist_id: int):
         try:
@@ -942,6 +961,10 @@ class MusicLibrary(QObject):
 
     @Slot(int)  # type: ignore
     def deletePlaylist(self, playlist_id: int):
+        if playlist_id == self._selected_playlist_id():
+            # Go back to the library
+            self.set_playlist_mode(False)
+            self._playlist_selection_model.clear()
         self._playlists_repository.delete(playlist_id)
         self.loadAllPlaylists()
 
