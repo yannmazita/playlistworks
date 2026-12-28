@@ -7,7 +7,6 @@ from typing import Callable
 
 from PySide6.QtCore import QObject
 from mutagen._file import File, FileType
-from mutagen._util import MutagenError
 
 from src.features.library.schemas import (
     AppData,
@@ -27,7 +26,6 @@ class LibraryServices(QObject):
         _repository: The songs repository.
         _get_time: A function that returns the current time.
         _paths: An iterator for traversing the library path.
-        _loaded_audio_file: The currently loaded audio file.
         _current_file_path: The path to the current file.
         _audio_file_count: The number of audio files found.
     """
@@ -51,7 +49,6 @@ class LibraryServices(QObject):
         self._repository = repository
         self._get_time = get_time
         self._paths: Iterator[Path] = self._library_path.rglob("*")
-        self._loaded_audio_file: FileType | None = None
         self._current_file_path: Path | None = None
         self._audio_file_count: int = 0
 
@@ -71,25 +68,30 @@ class LibraryServices(QObject):
         for path in self._paths:
             if path.is_file():
                 try:
-                    self._loaded_audio_file = File(path)
-                except MutagenError as e:
+                    song = self._read_song(path)
+                except Exception as e:
+                    # Whatever is wrong with a file, the others can still be added
                     error_paths.append((path, e))
+                    continue
 
-                if self._loaded_audio_file is not None:
+                if song is not None:
                     self._audio_file_count += 1
-
-                    fileprops = get_audio_properties(self._loaded_audio_file, path)
-                    tags = get_tags(self._loaded_audio_file)
-                    app_data = AppData(added_date=time.time())
-                    song: Song = Song(
-                        path=str(path),
-                        fileprops=fileprops,
-                        tags=tags,
-                        app_data=app_data,
-                    )
                     self._repository.insert(song)
             else:
                 continue
 
         logger.debug(f"Audio files found {self._audio_file_count}")
         return error_paths
+
+    def _read_song(self, path: Path) -> Song | None:
+        """Read the metadata of a file. Returns None if it is not an audio file."""
+        audio_file: FileType | None = File(path)
+        if audio_file is None:
+            return None
+
+        return Song(
+            path=str(path),
+            fileprops=get_audio_properties(audio_file, path),
+            tags=get_tags(audio_file),
+            app_data=AppData(added_date=time.time()),
+        )
