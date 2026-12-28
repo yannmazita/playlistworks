@@ -57,6 +57,7 @@ class LibraryServices(QObject):
 
         Iterates through all files in the library path, extracts metadata
         from audio files, and inserts song information into the database.
+        Songs that are already in the database are left as they are.
 
         Returns:
             A list of tuples. Each tuple contains the Path of a file
@@ -64,8 +65,12 @@ class LibraryServices(QObject):
         """
         logger.info("Populating metadata database")
         error_paths: list[tuple[Path, Exception]] = []
+        known_paths = self._repository.get_paths()
 
         for path in self._paths:
+            # Songs are saved with their absolute path
+            if str(path.absolute()) in known_paths:
+                continue
             if path.is_file():
                 try:
                     song = self._read_song(path)

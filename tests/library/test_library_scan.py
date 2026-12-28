@@ -81,6 +81,24 @@ def test_file_with_invalid_metadata_is_skipped(repository, tmp_path, monkeypatch
     assert song_names(repository) == ["a.wav", "c.wav"]
 
 
+def test_scanning_again_only_adds_new_songs(repository, tmp_path, monkeypatch):
+    # The library folder may be given as a relative path
+    monkeypatch.chdir(tmp_path)
+    folder = Path("music")
+    folder.mkdir()
+    make_wav(folder / "a.wav")
+    assert LibraryServices(folder, repository).populate_database() == []
+
+    song = repository.find_many()[0]
+    song.app_data.rating = 4
+    repository.update(song.id, song)
+    make_wav(folder / "b.wav")
+
+    assert LibraryServices(folder, repository).populate_database() == []
+    assert sorted(song_names(repository)) == ["a.wav", "b.wav"]
+    assert repository.find_by_id(song.id) == song
+
+
 def test_database_errors_stop_the_scan(repository, tmp_path):
     path = make_wav(tmp_path / "a.wav")
     repository.conn.execute("DROP TABLE songs")
