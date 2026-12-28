@@ -44,6 +44,20 @@ Work in progress! Early stage.
     DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix)/lib:/usr/local/lib:/usr/lib" uv run python -m src.main
     ```
 
+## Tests
+
+```bash
+uv run pytest
+```
+
+The tests use generated audio files and a temporary database. Those of the main window need GStreamer, and are skipped without it.
+
+To check that your own music can be scanned and searched, give its folder. It is only read, and your library is not changed:
+
+```bash
+PLAYLISTWORKS_TEST_LIBRARY=~/Music uv run pytest tests/library/test_music_folder.py
+```
+
 ## Roadmap (MVP)
 - **Metadata extraction and database**: ✅
 - **Audio playback**: ✅
