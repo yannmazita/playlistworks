@@ -105,6 +105,11 @@ class PlaybackService(QObject):
         # Connect to library signals
         self._library.songsChanged.connect(self._on_songs_changed)
         self._library.currentPlaylistSongsChanged.connect(self._on_songs_changed)
+        # Shuffled indices are row numbers, so sorting invalidates them
+        self._library.get_song_model().sortChanged.connect(self._on_songs_changed)
+        self._library.get_current_playlist_songs().sortChanged.connect(
+            self._on_songs_changed
+        )
         # NEW: Connect to selection model changes
         self._library.songSelectionModelChanged.connect(self._on_selection_changed)
 

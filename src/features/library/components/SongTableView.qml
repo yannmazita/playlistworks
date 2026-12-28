@@ -27,6 +27,14 @@ Item {
         }
     }
 
+    // Sorting moves the current song without changing the current index
+    Connections {
+        target: backend.library.currentSongModel
+        function onSortChanged() {
+            songTableContainer.selectedRow = backend.library.currentSelectionModel.currentIndex.row;
+        }
+    }
+
     HorizontalHeaderView {
         id: horizontalHeader
         syncView: songTableRoot
@@ -34,6 +42,39 @@ Item {
         anchors.right: parent.right
         anchors.top: parent.top
         clip: true
+
+        delegate: Rectangle {
+            id: headerCell
+            required property int column
+            required property string display
+            readonly property bool sorted: {
+                let songModel = songTableRoot.model;
+                return songModel.sortColumn >= 0 && songModel.visibleColumns[column] === songModel.sortColumn;
+            }
+
+            implicitWidth: 80
+            implicitHeight: 32
+            color: headerHover.hovered ? "#e0e0e0" : "#f6f6f6"
+            border.color: "#e0e0e0"
+
+            Text {
+                anchors.fill: parent
+                anchors.leftMargin: 4
+                anchors.rightMargin: 4
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+                text: headerCell.sorted ? (songTableRoot.model.sortDescending ? "▼ " : "▲ ") + headerCell.display : headerCell.display
+            }
+
+            HoverHandler {
+                id: headerHover
+            }
+
+            TapHandler {
+                onTapped: songTableRoot.model.toggleSort(headerCell.column)
+            }
+        }
     }
 
     TableView {

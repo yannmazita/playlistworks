@@ -60,7 +60,7 @@ Work in progress! Early stage.
     *   Static playlists: ❌
 - **GUI**: 🕙
     *   Main window:  ✅
-    *   Sorting: ❌
+    *   Sorting: ✅
 
 ## Goals
 - Fast dynamic playlist creation
