@@ -991,6 +991,11 @@ class MusicLibrary(QObject):
     def incrementPlayCount(self, song_id: int):
         self._song_repository.update_song_playcount(song_id)
 
+    def incrementPlayCountForPath(self, path: str):
+        song = self._song_repository.find_one({"path": path})
+        if song is not None:
+            self.incrementPlayCount(song.id)
+
     @Slot(QModelIndex)  # type: ignore
     def clearSelection(self, index: QModelIndex):
         self._current_selection_model.clearSelection()

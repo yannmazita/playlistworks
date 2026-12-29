@@ -1,7 +1,7 @@
 # src.features.library.repository
 import logging
 import sqlite3
-from datetime import datetime
+import time
 
 from src.common.repository import DatabaseRepository
 from src.features.library.schemas import Song
@@ -38,14 +38,18 @@ class SongsRepository(DatabaseRepository):
         rows = self._execute_select_query(sql, tuple(compiled.params))
         return [self._row_to_model(row) for row in rows] if rows else []  # type: ignore
 
-    def update_song_playcount(self, song_id):
+    def update_song_playcount(self, song_id: int):
         """Update a song's play count and last played timestamp."""
         self.conn.execute(
             """
             UPDATE songs
-            SET app_data = json_set(app_data, '$.play_count', json_extract(app_data, '$.play_count') + 1)
+            SET app_data = json_set(
+                app_data,
+                '$.play_count', coalesce(json_extract(app_data, '$.play_count'), 0) + 1,
+                '$.last_played', ?
+            )
             WHERE id = ?
         """,
-            (datetime.now(), song_id),
+            (time.time(), song_id),
         )
         self.conn.commit()
