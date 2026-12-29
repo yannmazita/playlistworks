@@ -86,4 +86,6 @@ PLAYLISTWORKS_TEST_LIBRARY=~/Music uv run pytest tests/library/test_music_folder
 
 ## Contributing
 
-Contributions are welcome!
+Contributions are welcome! `AGENTS.md` describes the layout, the checks and the
+constraints. If you use AI tools, read
+[AI-assisted contributions](AGENTS.md#ai-assisted-contributions) first.
