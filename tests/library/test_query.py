@@ -43,6 +43,7 @@ SONGS = [
     make_song("pink", ARTIST=["P!nk"], TITLE=['The "So What" Song']),
     make_song("m4a", ARTIST=["Mitski"], YEAR=["2021"], TRACK_NUMBER=[[5, 12]]),
     make_song("cool", TITLE=["100% Pure"], COMMENT=["ripped in 1999"], BPM=[120]),
+    make_song("split", COMPOSER=["Ann\0Bob \\ Co", "Cy"], LABEL=[r"a\u0000b"]),
     make_song("coolio", TITLE=["100 Miles And Runnin"], GENRE=["Jazz"], length=3.7),
 ]
 
@@ -64,7 +65,7 @@ def search():
     connection.close()
 
 
-ALL = "bjork knife knives acdc dctalk pink m4a cool coolio"
+ALL = "bjork knife knives acdc dctalk pink m4a cool split coolio"
 
 
 @pytest.mark.parametrize(
@@ -111,6 +112,16 @@ ALL = "bjork knife knives acdc dctalk pink m4a cool coolio"
         ("track_number:<6", "acdc m4a"),
         ("bpm:120", "cool"),
         ("path:kni", "knife knives"),
+        # Several values in one ID3 frame
+        ("composer:bob", "split"),
+        ('composer:"ann"', "split"),
+        ('composer:"Bob \\ Co"', "split"),
+        ("composer:cy", "split"),
+        ('composer:"ann bob"', ""),
+        ("composer:>bo", "split"),
+        # The same characters, but written in the tag
+        (r"label:a\u0000b", "split"),
+        ('label:"b"', ""),
         # Tags that are not declared are text, or numbers when ordered
         ("comment:1999", "cool"),
         ("Comment:RIPPED", "cool"),

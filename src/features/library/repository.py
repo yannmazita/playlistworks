@@ -18,6 +18,11 @@ class SongsRepository(DatabaseRepository):
     def __init__(self, connection: sqlite3.Connection):
         super().__init__(connection, Song, "songs")
 
+    def get_paths(self) -> set[str]:
+        """Paths of all the songs."""
+        rows = self._execute_select_query("SELECT path FROM songs")
+        return {row[0] for row in rows}  # type: ignore
+
     def search_songs(self, query: str) -> list[Song]:
         """
         Find the songs matching a search query. A blank query matches all songs.

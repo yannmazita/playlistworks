@@ -30,7 +30,7 @@ def db_connection():
         conn.close()
 
 
-def test_get_db_connection():
+def test_get_db_connection(mock_settings):
     """Test that get_db_connection returns a valid SQLite connection."""
     conn = get_db_connection()
 

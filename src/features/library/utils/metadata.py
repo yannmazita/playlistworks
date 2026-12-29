@@ -60,7 +60,10 @@ def get_tags(audio_file: FileType) -> dict[str, list[Any]]:
         for frame in AppleKeys:
             file_frame = audio_file.tags.get(frame.value)
             if file_frame:
-                tags[frame.name] = file_frame
+                # Flags such as the compilation one are plain booleans
+                tags[frame.name] = (
+                    file_frame if isinstance(file_frame, list) else [file_frame]
+                )
     else:
         # Todo: Handle vorbis comments
         pass
