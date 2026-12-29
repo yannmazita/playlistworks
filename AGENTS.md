@@ -6,6 +6,23 @@ SQLite.
 These instructions are for AI coding agents and the people using them. Human
 contributors may find them useful too.
 
+## AI-assisted contributions
+
+AI tools are welcome, but a person is responsible for every contribution.
+
+- Read and understand the whole change before you open a pull request, and answer
+  review questions yourself.
+- Disclose AI help. End each commit with a `Co-Authored-By:` trailer that names the
+  tool and model, and name the tool in the pull request. Agents: do this without
+  being asked, and never remove an existing attribution.
+- Review the diff before you ask for a review, and remove what the change does not
+  need. For a visible change, also run the application and check it.
+- Agents must not open issues or pull requests, comment, or reply to reviewers,
+  unless the person they work for asked for it. They also ask before pushing.
+- Keep descriptions short: what changed and why.
+
+Pull requests that ignore this may be closed without a detailed review.
+
 ## Layout
 
 Python 3.15, managed with `uv`. Setup is in `README.md`.
@@ -30,8 +47,6 @@ Python 3.15, managed with `uv`. Setup is in `README.md`.
   ones you did not run.
 - Update the documentation that a change makes wrong.
 - Work on a branch, with small commits that each do one thing.
-- Agents: ask the person you work for before pushing, or before opening or
-  commenting on issues and pull requests.
 
 ## Verification
 
