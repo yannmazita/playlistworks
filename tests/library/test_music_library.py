@@ -1,5 +1,6 @@
 # tests.library.test_music_library
 import sqlite3
+import time
 
 import pytest
 from PySide6.QtCore import QItemSelectionModel
@@ -137,3 +138,21 @@ def test_deleting_the_selected_playlist_shows_the_library(library, playlists):
     assert selected(library) is None
     assert not library.get_playlist_mode()
     assert library.get_current_song_model() is library.get_song_model()
+
+
+def test_playing_a_song_updates_play_count_and_last_played(library):
+    repository = library._song_repository
+    song = repository.find_one({"path": "/music/one"})
+
+    library.incrementPlayCountForPath("/music/one")
+    updated = repository.find_by_id(song.id)
+    assert updated.app_data.play_count == 1
+    assert updated.app_data.last_played is not None
+    assert abs(updated.app_data.last_played - time.time()) < 60
+
+    library.incrementPlayCountForPath("/music/one")
+    updated = repository.find_by_id(song.id)
+    assert updated.app_data.play_count == 2
+
+    found = repository.search_songs("play_count:>0")
+    assert [item.get_tag_display("TITLE") for item in found] == ["one"]

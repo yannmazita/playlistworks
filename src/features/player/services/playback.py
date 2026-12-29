@@ -525,6 +525,7 @@ class PlaybackService(QObject):
                     or self._playback_state == Gst.State.NULL
                 ):
                     self.set_current_song_path(path)
+                    self._library.incrementPlayCountForPath(path)
                     # Stop current playback before loading new file
                     self.player.set_state(Gst.State.NULL)
                     # Set the URI
